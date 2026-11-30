@@ -678,7 +678,7 @@ while ($true) {
     
         $headers = @{
             "X-Update-Key"          = $key
-            "X-Device-Id"           = $deviceId
+            "X-Device-Id" = $deviceId
             "X-Device-Installed-At" = $installedAt
             "X-Program"             = "mypowershell"
             "X-Program-Version"     = "1.0"
@@ -703,12 +703,6 @@ while ($true) {
         Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Odczytano wartość '$value' dla ID $($identity.device_id)" `
             -ForegroundColor Gray
     
-        # Serwer odsyła trwałe ID w nagłówku. Zapisujemy je, jeśli różni się od lokalnego.
-        $assignedId = [string]$content.Headers["X-Device-Id"]
-        if ($assignedId -and $assignedId -ne $identity.device_id) {
-            $identity.device_id = $assignedId
-            $identity | ConvertTo-Json | Set-Content -Path $identityPath -Encoding UTF8
-        }
     
         # Poprzednie potwierdzenie dotarło, bo poll zakończył się odpowiedzią HTTP.
         if ($pendingUpdateRequestId) {
