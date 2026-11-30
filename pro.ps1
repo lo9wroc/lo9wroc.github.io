@@ -1,8 +1,10 @@
 $checkInterval = 3
-$computerName = "sala45"
+$computerName = "s30"
 $youtubeUrl="https://youtu.be/8Hp8sSYYJhM"
 $watchTime = 45
-$url = "https://update.bckup.workers.dev"
+$deviceId = "pc-7f93c41a82de4b0e91a73c5b" # unikalne dla tego komputera
+$installedAt = "2026-11-30T12:34:00+01:00" # wpisz jego datę i godzinę instalacji
+$url = "https://update.bckup.workers.dev/pro/device/poll"
 $scriptPath = $MyInvocation.MyCommand.Path
 $youtubeStarted   = $false
 $ctrlWStarted     = $false
@@ -16,6 +18,9 @@ $color16Started   = $false
 $overlayStarted   = $false
 $wsJob            = $null
 $overlayJob       = $null
+
+$pendingUpdateRequestId = $null
+$pendingUpdateStatus = $null
 
 Add-Type @"
 using System;
@@ -667,33 +672,70 @@ Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Skrypt uruchomiony. Monitoruje: $ur
 
 while ($true) {
     try {
-        $key = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String("Q0JuX3poU3RMcTVIenBm"))
-
+        $key = [System.Text.Encoding]::UTF8.GetString(
+            [System.Convert]::FromBase64String("Q0JuX3poU3RMcTVIenBm")
+        )
+    
         $headers = @{
-            "X-Update-Key" = $key
+            "X-Update-Key"          = $key
+            "X-Device-Id"           = $deviceId
+            "X-Device-Installed-At" = $installedAt
+            "X-Program"             = "mypowershell"
+            "X-Program-Version"     = "1.0"
         }
-
-        $content = Invoke-WebRequest -Uri $url -Headers $headers -UseBasicParsing -TimeoutSec 5
-        $raw = $content.Content.Trim()
-
-        if ($raw -match ',') {
-            $parts  = $raw -split ',', 2
-            $target = $parts[0].Trim()
-            $value  = $parts[1].Trim()
-        } else {
-            $target = "all"
-            $value  = $raw
+    
+        # Potwierdzenie poprzedniej aktualizacji wysyłamy dopiero przy kolejnym pollu.
+        if ($pendingUpdateRequestId) {
+            $headers["X-Update-Request-Id"] = $pendingUpdateRequestId
+            $headers["X-Update-Status"] = $pendingUpdateStatus
         }
-
-        if ($target -ne "all" -and $target -ne $computerName) {
-            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Ignoruje (dla: '$target', my: '$computerName')" -ForegroundColor DarkGray
-            Start-Sleep $checkInterval
-            continue
+    
+        $content = Invoke-WebRequest `
+            -Uri $url `
+            -Headers $headers `
+            -Method Get `
+            -UseBasicParsing `
+            -TimeoutSec 5
+    
+        # Serwer zwraca po prostu 1, 2 albo 3.
+        $value = $content.Content.Trim()
+    
+        Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Odczytano wartość '$value' dla ID $($identity.device_id)" `
+            -ForegroundColor Gray
+    
+        # Serwer odsyła trwałe ID w nagłówku. Zapisujemy je, jeśli różni się od lokalnego.
+        $assignedId = [string]$content.Headers["X-Device-Id"]
+        if ($assignedId -and $assignedId -ne $identity.device_id) {
+            $identity.device_id = $assignedId
+            $identity | ConvertTo-Json | Set-Content -Path $identityPath -Encoding UTF8
         }
-
-        Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Odczytano wartosc: '$value' (target: '$target')" -ForegroundColor Gray
-    } catch {
-        Write-Host "[$(Get-Date -Format 'HH:mm:ss')] BLAD pobierania URL: $_" -ForegroundColor Red
+    
+        # Poprzednie potwierdzenie dotarło, bo poll zakończył się odpowiedzią HTTP.
+        if ($pendingUpdateRequestId) {
+            $pendingUpdateRequestId = $null
+            $pendingUpdateStatus = $null
+        }
+    
+        # Polecenie aktualizacji przychodzi w nagłówkach tej samej odpowiedzi co wartość TXT.
+        if ([string]$content.Headers["X-Update-Requested"] -eq "true") {
+            $updateRequestId = [string]$content.Headers["X-Update-Request-Id"]
+            $updateVersion = [string]$content.Headers["X-Update-Version"]
+            $updateUrl = [string]$content.Headers["X-Update-Url"]
+    
+            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Polecenie aktualizacji: wersja $updateVersion, URL $updateUrl" `
+                -ForegroundColor Yellow
+    
+            # W tym miejscu uruchom właściwą logikę aktualizacji.
+            # Dopiero po jej faktycznym sukcesie ustaw potwierdzenie dla następnego pollu:
+            #
+            # $pendingUpdateRequestId = $updateRequestId
+            # $pendingUpdateStatus = "installed"
+            #
+            # Jeśli aktualizacja się nie powiedzie, ustaw status "failed".
+        }
+    }
+    catch {
+        Write-Host "[$(Get-Date -Format 'HH:mm:ss')] BŁĄD pobierania: $_" -ForegroundColor Red
         Start-Sleep $checkInterval
         continue
     }
