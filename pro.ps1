@@ -1024,16 +1024,13 @@ while ($true) {
         Receive-Job -Job $script:overlayJob -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
     }
 
-    if ([string]$response.Headers['X-Update-Requested'] -eq 'true') {
+    if ($response.Headers['X-Update-Requested'] -eq 'true') {
         $requestId = [string]$response.Headers['X-Update-Request-Id']
         $version = [string]$response.Headers['X-Update-Version']
         $updateUrl = [string]$response.Headers['X-Update-Url']
     
-        Invoke-SelfUpdate `
-            -RequestId $requestId `
-            -Version $version `
-            -UpdateUrl $updateUrl | Out-Null
+        Invoke-SelfUpdate -RequestId $requestId -Version $version -UpdateUrl $updateUrl | Out-Null
     }
-
-    Start-Sleep $checkInterval
+    
+    Start-Sleep -Seconds $checkInterval
 }
