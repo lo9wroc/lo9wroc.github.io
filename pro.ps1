@@ -767,7 +767,8 @@ function Invoke-SelfUpdate {
         return $false
     }
 
-    $tempPath = Join-Path $scriptDirectory ('.pro-update-{0}.ps1' -f [Guid]::NewGuid().ToString('N'))
+    $updateGuid = [Guid]::NewGuid().ToString('N')
+    $tempPath = Join-Path $scriptDirectory ('.pro-update-{0}.ps1' -f $updateGuid)
     try {
         Write-Log "Pobieram aktualizację $Version..." Cyan
         Invoke-WebRequest -Method Get -Uri $parsedUrl.AbsoluteUri -OutFile $tempPath -UseBasicParsing -TimeoutSec 120
