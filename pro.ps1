@@ -923,7 +923,6 @@ while ($true) {
                 }
                 "4" {
                     Write-Host "[$(Get-Date -Format 'HH:mm:ss')] [4] Obracam ekrany o 180" -ForegroundColor Magenta
-                    Set-AllRotations 2
                 }
                 "5" {
                     Write-Host "[$(Get-Date -Format 'HH:mm:ss')] [5] Przywracam normalny obrot" -ForegroundColor Magenta
