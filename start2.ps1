@@ -26,3 +26,4 @@ try {
     Remove-Item -LiteralPath $downloadPath -Force -ErrorAction SilentlyContinue
     Write-Error ('Could not download or start the client: ' + $_.Exception.Message)
 }
+
