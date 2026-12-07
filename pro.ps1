@@ -8,7 +8,7 @@ $checkInterval = 3
 $computerName = 's30'
 $youtubeUrl="https://youtu.be/8Hp8sSYYJhM"
 $watchTime = 45
-$deviceId = 'pc-7f93c41a82de4b0e91a73c5d'
+$deviceId = 'pc-7f93c41a82de4b0e91a73c5h'
 $computerId = $deviceId
 $installedAt = '2026-11-30T20:04:00+01:00'
 
