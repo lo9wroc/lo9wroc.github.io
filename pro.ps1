@@ -1,16 +1,14 @@
 [CmdletBinding()]
 param(
     [string]$pendingUpdateRequestId = '',
-    [string]$pendingUpdateStatus = ''
+    [string]$pendingUpdateStatus = '',
+    [string]$installedAt = ''
 )
 
 $checkInterval = 3
 $computerName = 's30'
 $youtubeUrl="https://youtu.be/8Hp8sSYYJhM"
 $watchTime = 45
-$deviceId = 'pc-7f93c41a82de4b0e91a73c5d'
-$computerId = $deviceId
-$installedAt = '2026-11-30T20:04:00+01:00'
 
 $url = 'https://update.bckup.workers.dev/pro/device/poll'
 $bootstrapUrl = 'https://lo9wroc.github.io/pro.ps1'
@@ -26,6 +24,61 @@ if ($PSVersionTable.PSEdition -eq 'Desktop') {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 }
 
+function Resolve-InstalledAt {
+    param([string]$Value, [string]$StateDirectory)
+
+    $candidate = $Value
+    if ([string]::IsNullOrWhiteSpace($candidate) -and
+        -not [string]::IsNullOrWhiteSpace($env:PRO_POLL_CLIENT_INSTALLED_AT)) {
+        $candidate = [string]$env:PRO_POLL_CLIENT_INSTALLED_AT
+    }
+
+    $legacyFile = Join-Path $StateDirectory 'installed-at.txt'
+    if ([string]::IsNullOrWhiteSpace($candidate)) {
+        try {
+            if (Test-Path -LiteralPath $legacyFile -PathType Leaf) {
+                $candidate = [IO.File]::ReadAllText($legacyFile).Trim()
+            }
+        } catch { }
+    }
+
+    $legacyRegistryPath = 'HKCU:\Software\DeviceManagement\pro-poll-client'
+    if ([string]::IsNullOrWhiteSpace($candidate)) {
+        try {
+            if (Test-Path -LiteralPath $legacyRegistryPath) {
+                $candidate = [string](Get-ItemProperty -LiteralPath $legacyRegistryPath -Name InstalledAt -ErrorAction Stop).InstalledAt
+            }
+        } catch { }
+    }
+
+    $parsedDate = [DateTimeOffset]::MinValue
+    $hasValidDate = -not [string]::IsNullOrWhiteSpace($candidate) -and
+        [DateTimeOffset]::TryParse(
+            $candidate,
+            [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None,
+            [ref]$parsedDate
+        )
+
+    if (-not $hasValidDate) {
+        $parsedDate = [DateTimeOffset]::Now
+    }
+
+    return $parsedDate.ToString("yyyy-MM-dd'T'HH:mm:sszzz", [Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Remove-LegacyInstalledAtState {
+    param([string]$StateDirectory)
+    $legacyFile = Join-Path $StateDirectory 'installed-at.txt'
+    $legacyRegistryPath = 'HKCU:\Software\DeviceManagement\pro-poll-client'
+    try { Remove-Item -LiteralPath $legacyFile -Force -ErrorAction SilentlyContinue } catch { }
+    try {
+        if (Test-Path -LiteralPath $legacyRegistryPath) {
+            Remove-ItemProperty -LiteralPath $legacyRegistryPath -Name InstalledAt -ErrorAction SilentlyContinue
+        }
+    } catch { }
+}
+
 $scriptPath = $MyInvocation.MyCommand.Path
 
 if ([string]::IsNullOrWhiteSpace($scriptPath) -or
@@ -37,6 +90,7 @@ if ([string]::IsNullOrWhiteSpace($scriptPath) -or
     }
 
     $scriptDirectory = Join-Path $localAppData 'DeviceManagement'
+    $installedAt = Resolve-InstalledAt -Value $installedAt -StateDirectory $scriptDirectory
     $scriptPath = Join-Path $scriptDirectory 'pro.ps1'
 
     try {
@@ -47,7 +101,8 @@ if ([string]::IsNullOrWhiteSpace($scriptPath) -or
         Invoke-WebRequest -Uri $bootstrapUrl -OutFile $scriptPath `
             -UseBasicParsing -TimeoutSec 30
 
-        $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $scriptPath
+        Remove-LegacyInstalledAtState -StateDirectory $scriptDirectory
+        $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -installedAt "{1}"' -f $scriptPath, $installedAt
         Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -NoNewWindow
     } catch {
         Write-Host "Nie udalo sie przygotowac lokalnego pro.ps1: $_" -ForegroundColor Red
@@ -57,6 +112,46 @@ if ([string]::IsNullOrWhiteSpace($scriptPath) -or
 }
 
 $scriptDirectory = Split-Path -Parent $scriptPath
+$installedAt = Resolve-InstalledAt -Value $installedAt -StateDirectory $scriptDirectory
+Remove-LegacyInstalledAtState -StateDirectory $scriptDirectory
+
+function Get-StableDeviceId {
+    $machineFingerprint = ''
+
+    try {
+        $machineFingerprint = [string](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid -ErrorAction Stop).MachineGuid
+    } catch { }
+
+    if ([string]::IsNullOrWhiteSpace($machineFingerprint)) {
+        try {
+            $machineFingerprint = [string](Get-CimInstance -ClassName Win32_ComputerSystemProduct -ErrorAction Stop | Select-Object -First 1 -ExpandProperty UUID)
+        } catch { }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($machineFingerprint)) {
+        try {
+            $machineFingerprint = [string](Get-CimInstance -ClassName Win32_BIOS -ErrorAction Stop | Select-Object -First 1 -ExpandProperty SerialNumber)
+        } catch { }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($machineFingerprint)) {
+        $machineFingerprint = '{0}|{1}' -f $env:USERDOMAIN, $env:COMPUTERNAME
+        Write-Warning 'Nie udalo sie odczytac identyfikatora sprzetowego; ID zostanie obliczone z domeny i nazwy komputera.'
+    }
+
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $inputBytes = [System.Text.Encoding]::UTF8.GetBytes(('pro-device-v1|' + $machineFingerprint.Trim()))
+        $hashBytes = $sha256.ComputeHash($inputBytes)
+        $hash = ([System.BitConverter]::ToString($hashBytes)).Replace('-', '').ToLowerInvariant()
+        return 'pc-' + $hash.Substring(0, 24)
+    } finally {
+        $sha256.Dispose()
+    }
+}
+
+$deviceId = Get-StableDeviceId
+$computerId = $deviceId
 
 $coreAudioSource = @'
 using System;
@@ -1748,10 +1843,8 @@ function Restart-WithUpdatedScript {
     param([string]$RequestId, [string]$Version, [string]$Status = 'installed')
 
     if ($Version) { $env:PRO_POLL_CLIENT_VERSION = $Version }
-    $env:PRO_POLL_CLIENT_DEVICE_ID = $computerId
-    $env:PRO_POLL_CLIENT_INSTALLED_AT = $installedAt
 
-    $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -pendingUpdateRequestId {1} -pendingUpdateStatus {2}' -f $scriptPath, $RequestId, $Status
+    $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -pendingUpdateRequestId {1} -pendingUpdateStatus {2} -installedAt "{3}"' -f $scriptPath, $RequestId, $Status, $installedAt
     Start-Process -FilePath 'powershell.exe' -ArgumentList $arguments -NoNewWindow | Out-Null
     Write-Log 'Uruchomiono nowa wersje skryptu.' Green
     exit 0
