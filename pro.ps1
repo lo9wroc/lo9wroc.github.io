@@ -1752,6 +1752,164 @@ function Invoke-PanelUrlOpen {
     return 'Otworzono YouTube i wyslano F po 5 sekundach.'
 }
 
+function Show-ConfiguredTopmostMessage {
+    param([string]$Command, [object]$Settings)
+
+    $defaultMessages = @{
+        '12_1' = 'Jeffrey Epstein chce sie polaczyc z urzadzeniem.'
+        '12_2' = 'Otrzymano prosbe o polaczenie z urzadzeniem.'
+        '13_1' = 'Benjamin Netanyahu chce sie polaczyc z urzadzeniem.'
+        '13_2' = 'Urzadzenie otrzymalo nowa prosbe o polaczenie.'
+    }
+    $variant = '1'
+    if ($Settings) {
+        $activeKey = 'msg' + $Command + '_active_variant'
+        $activeProperty = $Settings.PSObject.Properties[$activeKey]
+        if ($activeProperty -and ([string]$activeProperty.Value) -in @('1', '2')) {
+            $variant = [string]$activeProperty.Value
+        }
+    }
+    $message = ''
+    if ($Settings) {
+        $variantKey = 'msg' + $Command + '_variant' + $variant
+        $messageProperty = $Settings.PSObject.Properties[$variantKey]
+        if ($messageProperty) { $message = [string]$messageProperty.Value }
+    }
+    if ([string]::IsNullOrWhiteSpace($message)) { $message = $defaultMessages[$Command + '_' + $variant] }
+
+    if (-not ('AlwaysOnTopMessageBox' -as [type])) {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class AlwaysOnTopMessageBox {
+    [DllImport("user32.dll", EntryPoint = "MessageBoxW", CharSet = CharSet.Unicode)]
+    public static extern int Show(IntPtr window, string text, string caption, uint type);
+}
+"@
+    }
+
+    $flags = [uint32]0x00050024
+    [void][AlwaysOnTopMessageBox]::Show([IntPtr]::Zero, $message, 'Polaczenie urzadzenia', $flags)
+}
+
+function Get-MessageSettingValue {
+    param([object]$Settings, [string]$Name, [object]$DefaultValue)
+
+    if ($Settings) {
+        $property = $Settings.PSObject.Properties[$Name]
+        if ($property -and $null -ne $property.Value) { return $property.Value }
+    }
+    return $DefaultValue
+}
+
+function Show-ConfiguredLargeTopmostMessage {
+    param([object]$Settings)
+
+    $variant = [string](Get-MessageSettingValue -Settings $Settings -Name 'msg13_active_variant' -DefaultValue '1')
+    if ($variant -notin @('1', '2')) { $variant = '1' }
+    $message = [string](Get-MessageSettingValue -Settings $Settings -Name ('msg13_variant' + $variant) -DefaultValue 'Urzadzenie otrzymalo nowa prosbe o polaczenie.')
+    $yesText = [string](Get-MessageSettingValue -Settings $Settings -Name 'msg13_button_yes' -DefaultValue 'Tak')
+    $noText = [string](Get-MessageSettingValue -Settings $Settings -Name 'msg13_button_no' -DefaultValue 'Nie')
+    $widthPercent = [int](Get-MessageSettingValue -Settings $Settings -Name 'msg13_width_percent' -DefaultValue 40)
+    $heightPercent = [int](Get-MessageSettingValue -Settings $Settings -Name 'msg13_height_percent' -DefaultValue 30)
+    $fontSize = [int](Get-MessageSettingValue -Settings $Settings -Name 'msg13_font_size' -DefaultValue 30)
+    $position = [string](Get-MessageSettingValue -Settings $Settings -Name 'msg13_position' -DefaultValue 'center')
+    if ($widthPercent -lt 25 -or $widthPercent -gt 100) { $widthPercent = 40 }
+    if ($heightPercent -lt 20 -or $heightPercent -gt 100) { $heightPercent = 30 }
+    if ($fontSize -lt 14 -or $fontSize -gt 72) { $fontSize = 30 }
+    if ([string]::IsNullOrWhiteSpace($message)) { $message = 'Urzadzenie otrzymalo nowa prosbe o polaczenie.' }
+    if ([string]::IsNullOrWhiteSpace($yesText)) { $yesText = 'Tak' }
+    if ([string]::IsNullOrWhiteSpace($noText)) { $noText = 'Nie' }
+
+    Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
+    Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
+
+    $screenBounds = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $windowWidth = [Math]::Max(1, [Math]::Min($screenBounds.Width, [int][Math]::Round($screenBounds.Width * $widthPercent / 100.0)))
+    $windowHeight = [Math]::Max(1, [Math]::Min($screenBounds.Height, [int][Math]::Round($screenBounds.Height * $heightPercent / 100.0)))
+    $marginX = [int][Math]::Round($screenBounds.Width * 0.02)
+    $marginY = [int][Math]::Round($screenBounds.Height * 0.02)
+    switch ($position) {
+        'top-left' { $left = $screenBounds.Left + $marginX; $top = $screenBounds.Top + $marginY }
+        'top-center' { $left = $screenBounds.Left + [int](($screenBounds.Width - $windowWidth) / 2); $top = $screenBounds.Top + $marginY }
+        'top-right' { $left = $screenBounds.Right - $windowWidth - $marginX; $top = $screenBounds.Top + $marginY }
+        'middle-left' { $left = $screenBounds.Left + $marginX; $top = $screenBounds.Top + [int](($screenBounds.Height - $windowHeight) / 2) }
+        'middle-right' { $left = $screenBounds.Right - $windowWidth - $marginX; $top = $screenBounds.Top + [int](($screenBounds.Height - $windowHeight) / 2) }
+        'bottom-left' { $left = $screenBounds.Left + $marginX; $top = $screenBounds.Bottom - $windowHeight - $marginY }
+        'bottom-center' { $left = $screenBounds.Left + [int](($screenBounds.Width - $windowWidth) / 2); $top = $screenBounds.Bottom - $windowHeight - $marginY }
+        'bottom-right' { $left = $screenBounds.Right - $windowWidth - $marginX; $top = $screenBounds.Bottom - $windowHeight - $marginY }
+        default { $left = $screenBounds.Left + [int](($screenBounds.Width - $windowWidth) / 2); $top = $screenBounds.Top + [int](($screenBounds.Height - $windowHeight) / 2) }
+    }
+    $left = [Math]::Max($screenBounds.Left, [Math]::Min($left, $screenBounds.Right - $windowWidth))
+    $top = [Math]::Max($screenBounds.Top, [Math]::Min($top, $screenBounds.Bottom - $windowHeight))
+
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = 'Komunikat'
+    $form.TopMost = $true
+    $form.ShowInTaskbar = $false
+    $form.StartPosition = 'Manual'
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $form.Size = [System.Drawing.Size]::new($windowWidth, $windowHeight)
+    $form.Location = [System.Drawing.Point]::new($left, $top)
+    $form.Font = [System.Drawing.Font]::new('Segoe UI', [single]$fontSize, [System.Drawing.FontStyle]::Regular)
+
+    $layout = New-Object System.Windows.Forms.TableLayoutPanel
+    $layout.Dock = [System.Windows.Forms.DockStyle]::Fill
+    $layout.ColumnCount = 1
+    $layout.RowCount = 2
+    $layout.Padding = [System.Windows.Forms.Padding]::new(14)
+    $bodyRow = New-Object System.Windows.Forms.RowStyle
+    $bodyRow.SizeType = [System.Windows.Forms.SizeType]::Percent
+    $bodyRow.Height = 72
+    $buttonRow = New-Object System.Windows.Forms.RowStyle
+    $buttonRow.SizeType = [System.Windows.Forms.SizeType]::Percent
+    $buttonRow.Height = 28
+    [void]$layout.RowStyles.Add($bodyRow)
+    [void]$layout.RowStyles.Add($buttonRow)
+
+    $body = New-Object System.Windows.Forms.Label
+    $body.Dock = [System.Windows.Forms.DockStyle]::Fill
+    $body.Text = $message
+    $body.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $body.Font = [System.Drawing.Font]::new('Segoe UI', [single]$fontSize, [System.Drawing.FontStyle]::Regular)
+    $body.Padding = [System.Windows.Forms.Padding]::new(12)
+    $body.UseCompatibleTextRendering = $true
+
+    $buttonPanel = New-Object System.Windows.Forms.FlowLayoutPanel
+    $buttonPanel.Dock = [System.Windows.Forms.DockStyle]::Fill
+    $buttonPanel.FlowDirection = [System.Windows.Forms.FlowDirection]::LeftToRight
+    $buttonPanel.WrapContents = $false
+    $buttonWidth = [int][Math]::Max(55, [Math]::Min(320, ($windowWidth - 70) / 2.4))
+    $buttonPanel.Padding = [System.Windows.Forms.Padding]::new([int][Math]::Max(0, (($windowWidth - 28) - (2 * $buttonWidth + 18)) / 2), 8, 0, 0)
+    $buttonHeight = [int][Math]::Max(32, [Math]::Min(88, ($windowHeight - 60) * 0.2))
+    $buttonFontSize = [single][Math]::Max(12, [Math]::Min(30, $fontSize * 0.62))
+
+    $yesButton = New-Object System.Windows.Forms.Button
+    $yesButton.Text = $yesText
+    $yesButton.DialogResult = [System.Windows.Forms.DialogResult]::Yes
+    $yesButton.Size = [System.Drawing.Size]::new($buttonWidth, $buttonHeight)
+    $yesButton.Font = [System.Drawing.Font]::new('Segoe UI', $buttonFontSize, [System.Drawing.FontStyle]::Bold)
+    $yesButton.Margin = [System.Windows.Forms.Padding]::new(0, 0, 18, 0)
+    $noButton = New-Object System.Windows.Forms.Button
+    $noButton.Text = $noText
+    $noButton.DialogResult = [System.Windows.Forms.DialogResult]::No
+    $noButton.Size = [System.Drawing.Size]::new($buttonWidth, $buttonHeight)
+    $noButton.Font = [System.Drawing.Font]::new('Segoe UI', $buttonFontSize, [System.Drawing.FontStyle]::Bold)
+    $noButton.Margin = [System.Windows.Forms.Padding]::new(0)
+    [void]$buttonPanel.Controls.Add($yesButton)
+    [void]$buttonPanel.Controls.Add($noButton)
+    [void]$layout.Controls.Add($body, 0, 0)
+    [void]$layout.Controls.Add($buttonPanel, 0, 1)
+    [void]$form.Controls.Add($layout)
+    $form.AcceptButton = $yesButton
+    $form.CancelButton = $noButton
+    try { [void]$form.ShowDialog() }
+    finally { $form.Dispose() }
+}
+
 function Send-UpdateFailure {
     param([string]$RequestId, [string]$Message)
     if ([string]::IsNullOrWhiteSpace($RequestId)) { return }
@@ -2032,6 +2190,16 @@ while ($true) {
         } catch {
             Write-Log "Nie udalo sie odczytac ustawien audio z odpowiedzi: $($_.Exception.Message)" Yellow
         }
+        $messageSettings = $null
+        try {
+            $encodedMessageSettings = [string]$response.Headers['X-Message-Settings']
+            if ($encodedMessageSettings) {
+                $messageSettingsJson = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encodedMessageSettings))
+                $messageSettings = ConvertFrom-Json -InputObject $messageSettingsJson -ErrorAction Stop
+            }
+        } catch {
+            Write-Log "Nie udalo sie odczytac ustawien komunikatow: $($_.Exception.Message)" Yellow
+        }
         if ([string]$response.Headers['X-Audio-Sync-Requested'] -eq 'true') {
             $audioSyncPending = $true
         }
@@ -2177,15 +2345,15 @@ while ($true) {
                 }
                 "12" {
                     if (-not $msg12Shown) {
-                        Add-Type -AssemblyName System.Windows.Forms
-                        [System.Windows.Forms.MessageBox]::Show("Jeffrey Epstein chce sie polaczyc z urzadzeniem.", "Polaczenie urzadzenia", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                        try { Show-ConfiguredTopmostMessage -Command '12' -Settings $messageSettings }
+                        catch { Write-Log "Nie udalo sie wyswietlic komunikatu 12: $($_.Exception.Message)" Yellow }
                         $msg12Shown = $true
                     }
                 }
                 "13" {
                     if (-not $msg13Shown) {
-                        Add-Type -AssemblyName System.Windows.Forms
-                        [System.Windows.Forms.MessageBox]::Show("Benjamin Netanyahu chce sie polaczyc z urzadzeniem.", "Polaczenie urzadzenia", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+                        try { Show-ConfiguredLargeTopmostMessage -Settings $messageSettings }
+                        catch { Write-Log "Nie udalo sie wyswietlic komunikatu 13: $($_.Exception.Message)" Yellow }
                         $msg13Shown = $true
                     }
                 }
